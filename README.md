@@ -37,9 +37,9 @@
 | --- | --- |
 | 从 HDD 自动执行一项委托 | 填写完整委托名，或在下拉框选最近一次识别的标题。可以重复挑战已通关的关卡。填写章节时，程序会先回到 HDD 首页核对章节。 |
 | 接管已进入的战斗副本 | 在副本、入场说明或胜利结算页启动。跳过选关和编队，不核对关名，只处理当前这一关。 |
-| 自动找未完成并出战 | 无需填标题。按当前章和筛选条件寻找未完成项。可勾选「本章无候选时搜索其他章节」，连打上限为 1 至 10 项。 |
+| 自动找未完成并出战（建议） | 无需填标题。按当前章和筛选条件寻找未完成项。可勾选「本章无候选时搜索其他章节」，连打上限为 1 至 10 项。 |
 
-![三种模式共用的设置面板](https://raw.githubusercontent.com/FuckerLinda/zzzod-plugin-hdd-runner/main/hdd_runner/docs/settings.png)
+![三种模式共用的设置面板](docs/settings.png)
 
 ## 如何识别与操作
 
@@ -69,4 +69,4 @@
 
 ## 开发与来源
 
-安装包含 GPL-3.0 插件源码、单元测试、回放样例和[验证说明](hdd_runner/docs/verification.md)，不含游戏、主程序、模型权重或玩家原始截图。适配的[一条龙源代码快照](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/tree/2bbf1338967bd88f535a72e588c9a84cae82e642)为 `2bbf1338`。插件与游戏厂商及一条龙开发组没有隶属关系。
+安装包含 GPL-3.0 插件源码、单元测试、回放样例和[验证说明](docs/verification.md)，不含游戏、主程序、模型权重或玩家原始截图。适配的[一条龙源代码快照](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/tree/2bbf1338967bd88f535a72e588c9a84cae82e642)为 `2bbf1338`。插件与游戏厂商及一条龙开发组没有隶属关系。
