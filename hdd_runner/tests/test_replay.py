@@ -12,6 +12,21 @@ from ..schema import Action, Frame, Options
 
 
 class ReplayTests(unittest.TestCase):
+    def test_probe_samples(self):
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        for name, expected in (
+            ("approach", ["fight"]),
+            ("probe_score", ["attack", "special", "fight"]),
+            ("probe_ultimate", ["attack", "special", "ultimate"]),
+        ):
+            rows = (docs / (name + ".jsonl")).read_text(encoding="utf-8").splitlines()
+            self.assertEqual(replay(rows, lambda _: None), 0)
+            kinds = [json.loads(s)["action"]["kind"] for s in rows[1:]]
+            self.assertEqual(
+                [k for k in kinds if k in ("attack", "special", "ultimate", "fight")],
+                expected,
+            )
+
     def test_turn_noise_and_two_confirmed_waves(self):
         sample = Path(__file__).resolve().parents[1] / "docs" / "two_waves.jsonl"
         rows = sample.read_text(encoding="utf8").splitlines()

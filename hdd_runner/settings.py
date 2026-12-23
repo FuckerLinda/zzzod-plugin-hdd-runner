@@ -52,7 +52,16 @@ class RunnerFlyout(AppSettingFlyout):
         self.search_seconds.setSingleStep(5)
         self.search_seconds.setSuffix(" 秒")
         self.search_seconds.setToolTip(
-            "路标丢失后的单次搜索时长。确认路标或敌人后提前结束，仍受单关时限约束。"
+            "丢失路标时会沿路冲刺、换向探路或停镜寻敌，可能试用普攻、特殊技和终结技。每次搜索最多试用一次终结技。"
+            "确认路标或敌人后提前结束，仍受单关时限约束。"
+        )
+        self.bypass_seconds = SpinBox()
+        self.bypass_seconds.setRange(30, 120)
+        self.bypass_seconds.setSingleStep(5)
+        self.bypass_seconds.setSuffix(" 秒")
+        self.bypass_seconds.setToolTip(
+            "局部网格寻路、换侧和后续沿墙探路共用这段时间。"
+            "找到通路后提前结束。整关仍受单关时限约束。"
         )
         for i, (label, widget) in enumerate(
             (
@@ -62,6 +71,7 @@ class RunnerFlyout(AppSettingFlyout):
                 ("战斗配置", self.script),
                 ("单关时限", self.limit),
                 ("单次搜索", self.search_seconds),
+                ("单次绕障", self.bypass_seconds),
                 ("连打上限", self.batch),
                 ("多项对话", self.choice),
             )
@@ -74,7 +84,8 @@ class RunnerFlyout(AppSettingFlyout):
         for key, desc in (
             ("other_chapters", "本章无候选时搜索其他章节"),
             ("dialogue", "自动推进副本对话"),
-            ("diagnostics", "本地诊断，保存识别截图和运行记录"),
+            ("show_map", "在游戏右上角显示实时通行图"),
+            ("diagnostics", "本地诊断，保存原图、通行图和运行记录"),
         ):
             cb = CheckBox(desc)
             self.switches[key] = cb
@@ -96,6 +107,9 @@ class RunnerFlyout(AppSettingFlyout):
         self.limit.valueChanged.connect(lambda v: self.save("limit", v))
         self.search_seconds.valueChanged.connect(
             lambda v: self.save("search_seconds", v)
+        )
+        self.bypass_seconds.valueChanged.connect(
+            lambda v: self.save("bypass_seconds", v)
         )
         self.batch.valueChanged.connect(lambda v: self.save("batch", v))
         self.chapter.textChanged.connect(lambda _: self._chapter_enabled())
@@ -144,6 +158,7 @@ class RunnerFlyout(AppSettingFlyout):
             self.choice.setCurrentIndex(("pause", "first", "last").index(choice))
         self.limit.setValue(self.cfg.get("limit", d.limit))
         self.search_seconds.setValue(self.cfg.get("search_seconds", d.search_seconds))
+        self.bypass_seconds.setValue(self.cfg.get("bypass_seconds", d.bypass_seconds))
         self.batch.setValue(self.cfg.get("batch", d.batch))
         for key, cb in self.switches.items():
             cb.setChecked(self.cfg.get(key, getattr(d, key)))

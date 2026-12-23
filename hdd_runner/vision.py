@@ -159,14 +159,17 @@ def collect_targets(detections, words: list[Word]) -> tuple[Target, ...]:
         conf = round(float(box.score), 3)
         if not (110 <= x <= 1790 and 138 <= y <= 858) or (x > 1490 and y < 340):
             continue
-        if tag == "0000-感叹号" and conf >= 0.72:
+        # 终结技图标偶尔会被模型当作感叹号，不能让它中断绕行。
+        if tag == "0000-感叹号" and conf >= 0.72 and not (x >= 1715 and y >= 757):
             found.append(Target(x, y, "交互点", conf))
         if tag != "0001-距离" or conf < 0.55:
             continue
         near = [
             (abs(w.y - y) * 2 + abs(w.x - x - 70), i, w)
             for i, w in enumerate(words)
-            if -55 < w.x - x < 170 and abs(w.y - y) < 62 and w.score >= 0.62
+            if -55 < w.x - x < 170
+            and (abs(w.y - y) < 62 or (abs(w.x - x) < 50 and 62 <= w.y - y <= 80))
+            and w.score >= 0.62
         ]
         match = next(
             (

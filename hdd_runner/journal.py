@@ -1,8 +1,9 @@
-"""可选本机诊断。记录决策和最多 12 张关键帧，仅保留最近一次启用诊断的记录。"""
+"""可选本机诊断。记录决策和最多 12 组关键帧，仅保留最近一次启用诊断的记录。"""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import asdict
 from pathlib import Path
@@ -28,18 +29,26 @@ class Journal:
         self.folder = folder
         self.folder.mkdir(parents=True, exist_ok=True)
         self.log = folder / "latest.jsonl"
-        meta = {"stage": "start", "time": now, "options": asdict(options), "format": 5}
+        meta = {"stage": "start", "time": now, "options": asdict(options), "format": 16}
         self.log.write_text(
             json.dumps(meta, ensure_ascii=False) + "\n", encoding="utf-8"
         )
         self.serial = 0
         self.last = None
         self.last_img = -5.0
-        for p in self.folder.glob("frame_*.jpg"):
-            if re.fullmatch(r"frame_\d{6}\.jpg", p.name):
+        self.sealed = False
+        self.map_warning = False
+        for p in self.folder.glob("*.jpg"):
+            if re.fullmatch(r"(?:frame|map)_\d{6}\.jpg", p.name):
                 p.unlink(missing_ok=True)
 
-    def add(self, stage, now, reading, a, img, resumed=False, search=None):
+    def add(
+        self, stage, now, reading, a, img, resumed=False, search=None, snapshot=None
+    ):
+        p = getattr(reading, "passage", None)
+        closed = bool(p and p.closed)
+        first = closed and not self.sealed
+        self.sealed = closed
         sig = (stage, a.kind, a.note)
         record = {
             "stage": stage,
@@ -52,13 +61,19 @@ class Journal:
         if search is not None:
             record["search"] = search
         if (
-            a.kind in ("fail", "done")
+            first
+            or (closed and a.kind == "move" and sig != self.last)
+            or a.kind in ("fail", "done")
             or (search is not None and now - self.last_img >= 3)
             or (
                 sig != self.last
                 and (
                     getattr(reading, "short_bars", ())
                     or getattr(reading, "indicators", ())
+                    or getattr(reading, "alarm", "")
+                    or getattr(reading, "approach", None)
+                    or (search is not None and search.get("wall"))
+                    or a.kind in ("attack", "special", "ultimate", "use")
                 )
                 and now - self.last_img >= 0.55
             )
@@ -70,7 +85,25 @@ class Journal:
             path = self.folder / f"frame_{self.serial:06d}.jpg"
             save_still(self.folder, path.name, img)
             record["image"] = path.name
+            if snapshot is not None:
+                try:
+                    from .minimap import with_map
+
+                    composite = with_map(img, snapshot)
+                    if composite is not None:
+                        name = f"map_{self.serial:06d}.jpg"
+                        save_still(self.folder, name, composite)
+                        record["map"] = name
+                except Exception:
+                    if not self.map_warning:
+                        logging.getLogger(__name__).warning(
+                            "[HDD] 通行图合成失败，保留原始关键帧", exc_info=True
+                        )
+                        self.map_warning = True
             if self.serial >= 12:
+                (self.folder / f"map_{self.serial - 12:06d}.jpg").unlink(
+                    missing_ok=True
+                )
                 (self.folder / f"frame_{self.serial - 12:06d}.jpg").unlink(
                     missing_ok=True
                 )

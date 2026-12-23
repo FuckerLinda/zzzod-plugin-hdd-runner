@@ -27,8 +27,11 @@ def eligible(r: Word) -> bool:
 
 
 class Selector:
-    def __init__(self, opt: Options, exclude=(), visited=(), after_result=False):
+    def __init__(
+        self, opt: Options, exclude=(), visited=(), after_result=False, *, skipped=()
+    ):
         self.exclude = set(exclude)
+        self.skipped = set(skipped)
         self.visited = set(visited)
         self.after_result = after_result
         self.current_chapter = ""
@@ -142,7 +145,9 @@ class Selector:
                 possible = [
                     r
                     for r in m.rows
-                    if eligible(r) and clean(r.text) not in self.exclude
+                    if eligible(r)
+                    and clean(r.text) not in self.exclude
+                    and clean(r.text) not in self.skipped
                 ]
                 if not possible:
                     return self._scroll(m)
@@ -221,9 +226,11 @@ class Selector:
 
     def _empty(self):
         msg = f"未发现更多可确认的候选，本轮已结算 {len(self.exclude)} 项"
+        if self.skipped:
+            msg += f"，已跳过 {len(self.skipped)} 个异常委托，未达到连打上限"
         if self.inconclusive:
             msg += f"，跳过 {len(self.inconclusive)} 个状态不明的标题"
-        return Action("done", msg)
+        return Action("fail" if self.skipped and not self.exclude else "done", msg)
 
     def _chapter_loop(self, m: Menu) -> Action:
         if self.step == "back":

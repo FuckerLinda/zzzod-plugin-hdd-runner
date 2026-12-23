@@ -30,7 +30,8 @@ def replay(stream, write=print):
     if (
         not meta
         or meta.get("stage") != "start"
-        or meta.get("format") not in (1, 2, 3, 4, 5)
+        or meta.get("format")
+        not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
     ):
         raise ValueError("请输入 HDD Runner 诊断日志 latest.jsonl")
     opt = Options.from_config(meta["options"])
@@ -54,6 +55,8 @@ def replay(stream, write=print):
         if meta["format"] < 4:
             rec["action"].setdefault("continuous", False)
             rec["action"].setdefault("steer", 0.0)
+        if meta["format"] < 13:
+            rec["action"].setdefault("sprint", False)
         if meta["format"] == 1 and rec["action"]["note"] == "再次确认橙红高亮及名称":
             rec["action"]["note"] = "再次确认选中底色及名称"
         if (a.kind, a.note) != last:

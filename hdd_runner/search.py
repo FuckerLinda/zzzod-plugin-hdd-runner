@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .probe import Probe
+from .road import RoadScout
 from .schema import Action, Frame, Point, Target
 
 
@@ -11,6 +13,8 @@ class Search:
         self.clear()
 
     def clear(self):
+        self.probe = Probe()
+        self.road = RoadScout()
         self.start: float | None = None
         self.turns = 0
         self.sign = 1
@@ -29,6 +33,16 @@ class Search:
             limit=self.seconds,
             turns=self.turns,
             guided=self.guided,
+            road=self.road.phase,
+            road_turns=self.road.turns,
+            road_yaw=round(self.road.yaw, 1),
+            road_resume=self.road.resume_phase,
+            road_weak=self.road.weak,
+            road_attempts=self.road.attempts,
+            road_held=round(self.road.held, 2),
+            road_tried=[round(t, 1) for t in self.road.tried],
+            probe=self.probe.phase,
+            attempts=self.probe.attempts,
         )
 
     def _hint(
@@ -85,14 +99,44 @@ class Search:
             self.sign = -1 if last and last.x < 960 else 1
         elapsed = now - self.start
         if elapsed >= self.seconds:
+            self.probe.cancel(now)
+            self.road.stop()
+            turns = self.turns + self.guided + self.road.turns
             return Action(
                 "fail",
-                f"已搜索 {self.seconds} 秒，转镜 {self.turns + self.guided} 次，仍未确认路标或敌人",
+                f"已搜索 {self.seconds} 秒，转镜 {turns} 次，仍未确认路标或敌人",
             )
+        # 第一帧丢标先等，避免短暂遮挡让镜头转离目标。探路沿用本轮计时。
+        if lost >= 2 and not self.probe.phase:
+            self.road.consider(frame, elapsed, self.turns)
+            if frame.passage and frame.passage.closed:
+                self.road.check_enemy = False
+            if self.road.check_enemy:
+                self.road.check_enemy = False
+                if (
+                    self.seconds - elapsed >= 4
+                    and frame.road is not None
+                    and not frame.indicators
+                ):
+                    action = self.probe.start(frame, now)
+                    if action is not None:
+                        self.previous = ()
+                        return action
+            action = self.road.tick(frame, now, elapsed, self.seconds)
+            if action is not None:
+                self.previous = ()
+                return action
+        action = self.probe.tick(frame, now)
+        if action is not None:
+            return action
         hint = self._hint(
             frame.indicators, now, frame.stamp if frame.stamp is not None else now
         )
         if hint is not None:
+            if hint.kind == "turn":
+                self.road.stop()
+                if self.road.long_view:
+                    self.road.yaw += hint.value
             return hint
         if lost <= 2:
             return Action("wait", "暂未发现路标", wait=0.22)
@@ -101,6 +145,8 @@ class Search:
             return Action("wait", "停镜复核路标和敌人", wait=0.23)
         if (
             first_step
+            and not (frame.passage and frame.passage.closed)
+            and not self.road.attempts
             and not self.nudged
             and not self.guided
             and not self.turns
@@ -110,6 +156,11 @@ class Search:
             return Action(
                 "move", "短步尝试触发首波敌人", key="w", value=0.45, wait=0.22
             )
+        if self.seconds - elapsed >= 4:
+            action = self.probe.start(frame, now)
+            if action is not None:
+                self.previous = ()
+                return action
         # 第一圈粗扫。其后反向、缩小步长，交替错开半步，增加每个角度的复核帧。
         if self.turns < 12:
             step = 30
@@ -122,6 +173,8 @@ class Search:
             step = 10 if index == 0 else 20
             self.pause_after_turn = True
         self.turns += 1
+        if self.road.long_view:
+            self.road.yaw += self.sign * step
         mark = 5 * int(elapsed // 5)
         return Action(
             "turn",

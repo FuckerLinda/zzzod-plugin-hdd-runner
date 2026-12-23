@@ -11,6 +11,7 @@ import numpy as np
 
 from ..journal import Journal
 from ..navigation import Mission, Navigator
+from ..road_vision import road_scores
 from ..schema import Frame, Options, Target
 from ..signals import direction_markers
 from ..vision import bar_groups
@@ -19,6 +20,114 @@ BLANK = Frame(hud=True)
 CUE = replace(BLANK, indicators=((740, 815),))
 FAINT = replace(BLANK, short_bars=((565, 355),))
 ROAD = replace(BLANK, targets=(Target(960, 440, "距离", 0.97, 15.0),))
+
+
+class RoadTests(unittest.TestCase):
+    def test_first_score_missing_or_fluctuating_then_left_lane(self):
+        lane = replace(BLANK, road=(0, 78, 10), can_probe=True)
+        junction = replace(lane, road=(70, 97, 75))
+        weak = replace(lane, road=(0, 22, 0))
+        for first in (BLANK, junction):
+            nav = Navigator(35, first_step=False)
+            frames = [ROAD, ROAD, first, junction, weak, lane, lane, weak, lane]
+            actions = [nav.tick(f, i * 0.45) for i, f in enumerate(frames)]
+            self.assertEqual([a.value for a in actions if a.kind == "turn"], [-82])
+            self.assertEqual(actions[-2].kind, "wait")
+            self.assertEqual(actions[-1].key, "w")
+            self.assertFalse(nav.search.probe.phase)
+
+    def test_single_marker_flash_during_left_walk(self):
+        lane = replace(BLANK, road=(0, 88, 0), can_probe=True)
+        n = Navigator(35)
+        for i, f in enumerate([ROAD, ROAD] + [lane] * 6):
+            a = n.tick(f, i * 0.4)
+        self.assertTrue(a.continuous)
+        start = n.search.start
+        self.assertEqual(n.tick(ROAD, 3.2).kind, "wait")
+        after = [n.tick(lane, 3.6 + i * 0.4) for i in range(4)]
+        self.assertTrue(after[-1].continuous)
+        self.assertFalse(any(a.kind == "turn" for a in after))
+        self.assertEqual(n.search.start, start)
+        self.assertEqual(n.tick(ROAD, 5.3).kind, "wait")
+        self.assertEqual(n.tick(ROAD, 5.7).note, "沿路标连续前进")
+        self.assertIsNone(n.search.start)
+
+    def test_closed_left_still_tries_right(self):
+        n = Navigator(35)
+        closed = replace(BLANK, road=(0, 0, 0))
+        for i, f in enumerate([ROAD, ROAD] + [closed] * 2):
+            a = n.tick(f, i * 0.4)
+        self.assertLess(a.value, 0)
+        for i in range(4, 20):
+            f = replace(BLANK, road=(0, 87, 0)) if n.search.road.yaw > 55 else closed
+            a = n.tick(f, i * 0.4)
+            if a.key == "w":
+                break
+        self.assertEqual(a.key, "w")
+        self.assertGreater(n.search.road.yaw, 55)
+
+    def test_long_lane_yields_to_contact(self):
+        m = Mission(Options(search_seconds=35))
+        lane = replace(BLANK, road=(15, 84, 7), can_probe=True)
+        for i, f in enumerate([ROAD] * 3 + [lane] * 18):
+            a = m.tick(f, i * 0.4)
+        self.assertTrue(a.continuous)
+        self.assertEqual(m.tick(replace(lane, contact="受击"), 8.4).kind, "fight")
+
+    def test_connected_opening_and_mirror(self):
+        img = np.full((1080, 1920, 3), (70, 40, 25), np.uint8)
+        self.assertEqual(road_scores(img), (0, 0, 0))
+        cv2.fillConvexPoly(
+            img,
+            np.array([(45, 550), (580, 550), (1180, 1019), (340, 1019)]),
+            (85, 110, 125),
+        )
+        for side, frame in ((0, img), (2, cv2.flip(img, 1))):
+            scores = road_scores(frame)
+            self.assertGreaterEqual(scores[side], 60)
+            self.assertLess(scores[2 - side], 55)
+
+    def test_turn_recheck_walk_and_yield(self):
+        entry = replace(BLANK, road=(82, 12, 0), can_probe=True)
+        lane = replace(entry, road=(0, 92, 0))
+        for interrupt in (ROAD, CUE, FAINT):
+            nav = Navigator(35)
+            nav.tick(ROAD, 0)
+            nav.tick(ROAD, 0.3)
+            self.assertEqual(nav.tick(entry, 0.6).kind, "wait")
+            self.assertLess(nav.tick(entry, 0.9).value, 0)
+            self.assertEqual(nav.tick(lane, 1.3).kind, "wait")
+            self.assertEqual(nav.tick(lane, 1.6).kind, "wait")
+            self.assertEqual(nav.tick(lane, 1.6).kind, "wait")
+            for now in (1.9, 2.2):
+                a = nav.tick(lane, now)
+                self.assertEqual((a.kind, a.key, a.continuous), ("move", "w", True))
+            self.assertNotEqual(nav.tick(interrupt, 2.5).kind, "move")
+            self.assertEqual(nav.search.road.phase, "结束")
+
+    def test_no_walk_on_blank_or_unconfirmed_target(self):
+        blank = replace(BLANK, road=(0, 0, 0))
+        for frames, ground in (
+            ((ROAD, ROAD), blank),
+            ((ROAD,), replace(blank, road=(90, 90, 90))),
+        ):
+            nav = Navigator(35, first_step=False)
+            for i, f in enumerate(frames):
+                nav.tick(f, i * 0.3)
+            actions = [nav.tick(ground, 1 + 0.4 * i) for i in range(16)]
+            self.assertFalse(any(a.kind == "move" for a in actions))
+            self.assertEqual(nav.tick(ground, 36).kind, "fail")
+
+    def test_stationary_walk_stops_without_resetting_search(self):
+        nav = Navigator(35)
+        lane = replace(BLANK, road=(0, 91, 5), changed=False)
+        nav.tick(ROAD, 0)
+        nav.tick(ROAD, 0.2)
+        actions = [nav.tick(lane, 1 + i * 0.3) for i in range(20)]
+        self.assertTrue(any(a.continuous for a in actions))
+        self.assertFalse(actions[-1].continuous)
+        self.assertEqual(nav.search.start, 1)
+        self.assertEqual(nav.tick(lane, 36).kind, "fail")
 
 
 class SearchTests(unittest.TestCase):

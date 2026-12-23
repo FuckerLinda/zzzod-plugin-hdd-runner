@@ -1,14 +1,13 @@
 {
   "id": "hdd_runner",
   "name": "HDD 战斗委托助手",
-  "cover": "cover.webp",
-  "version": "0.4.2-beta.1",
-  "versionCode": 6,
+  "version": "0.5.0-beta.1",
+  "versionCode": 23,
   "author": {
     "name": "FuckerLinda",
     "url": "https://github.com/FuckerLinda"
   },
-  "summary": "支持指定委托、接管副本或自动找未完成并出战。入场复核说明，跟随路标连续前进，卡墙时尝试绕行，战后点击完成并核实返回。",
+  "summary": "自动选择战斗委托或接管副本。从脚边识别连通地面，区分斜纹标线与障碍，支持实时通行图和同帧诊断截图。",
   "homepage": "https://github.com/FuckerLinda/zzzod-plugin-hdd-runner",
   "risk": [
     "filesystem",
@@ -21,5 +20,6 @@
     "minAppVersion": "2.0.0",
     "minCoreApiVersion": 1,
     "python": ">=3.11"
-  }
+  },
+  "cover": "cover.webp"
 }

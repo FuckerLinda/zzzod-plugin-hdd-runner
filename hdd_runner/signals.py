@@ -51,14 +51,14 @@ def depleted_track(crop, x: int, y: int, w: int, h: int) -> bool:
 
 
 def direction_markers(rgb) -> tuple[Point, ...]:
-    """检测人物周围带深色边框、灰色内芯的凸四边形。避免覆盖技能区和任务栏。"""
+    """检测人物周围深边灰心的三角形和凸四边形。避开技能区和任务栏。"""
     left, top = 492, 485
     region = rgb[top:984, left:1420]
     if not region.size:
         return ()
     gray = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
     found = []
-    for threshold in (48, 74):
+    for threshold in (48, 74, 40):
         contours, hierarchy = cv2.findContours(
             cv2.inRange(gray, 0, threshold), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
         )
@@ -75,9 +75,9 @@ def direction_markers(rgb) -> tuple[Point, ...]:
                 continue
             poly = cv2.approxPolyDP(contour, cv2.arcLength(contour, True) * 0.047, True)
             if (
-                len(poly) != 4
+                len(poly) not in (3, 4)
                 or not cv2.isContourConvex(poly)
-                or cv2.contourArea(poly) < 0.78 * area
+                or cv2.contourArea(poly) < (0.7 if len(poly) == 3 else 0.78) * area
             ):
                 continue
             xy = poly[:, 0].astype(np.float32)
@@ -87,7 +87,7 @@ def direction_markers(rgb) -> tuple[Point, ...]:
                 for u, v in found
             ):
                 continue
-            # 沿四边分别向内、外取样。内芯可被场景染色，但不能是高饱和技能图标。
+            # 沿各边向内、外取样。圆角三角形的内轮廓比外框细，边缘更靠外。
             radial = xy - center
             pts = np.concatenate(
                 [
@@ -96,8 +96,9 @@ def direction_markers(rgb) -> tuple[Point, ...]:
                 ]
             )
             inside = np.rint(center + pts * 0.56).astype(int)
-            rim = np.rint(center + pts * 1.18).astype(int)
-            outside = np.rint(center + pts * 1.70).astype(int)
+            triangle = len(poly) == 3
+            rim = np.rint(center + pts * (1.35 if triangle else 1.18)).astype(int)
+            outside = np.rint(center + pts * (2.05 if triangle else 1.70)).astype(int)
             if (
                 outside.min() < 0
                 or outside[:, 0].max() >= gray.shape[1]
@@ -112,8 +113,9 @@ def direction_markers(rgb) -> tuple[Point, ...]:
                 63 <= np.median(lum) <= 200
                 and np.std(lum) < 23
                 and np.median(np.ptp(inner, axis=1)) <= 55
-                and np.count_nonzero(surround - edge >= 13) >= 7
-                and np.count_nonzero((lum - edge >= 30) & (edge <= 80)) >= 10
+                and np.count_nonzero(surround - edge >= 13) >= (5 if triangle else 7)
+                and np.count_nonzero((lum - edge >= 30) & (edge <= 80))
+                >= (7 if triangle else 10)
             ):
                 continue
             found.append(

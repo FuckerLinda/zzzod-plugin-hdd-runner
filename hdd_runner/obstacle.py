@@ -5,6 +5,69 @@ from __future__ import annotations
 from .schema import Action, Target
 
 
+class Breakable:
+    """同一路标、同一朝向、连续直走仍未靠近时，先尝试破坏障碍物。"""
+
+    def __init__(self):
+        self.samples: list[tuple[float, Target]] = []
+        self.hits = 0
+        self.blocked_at: float | None = None
+
+    def check(
+        self, t: Target, stamp: float, straight: bool, *, flat: bool = False
+    ) -> bool:
+        d = t.metres
+        if not straight or t.kind != "距离" or abs(t.x - 960) > 78:
+            self.samples.clear()
+            return False
+        if d is None:
+            # 偶尔只读到了圆标，先保留近几帧的证据。无米数时不出招。
+            if self.samples and stamp - self.samples[-1][0] > 1.2:
+                self.samples.clear()
+            return False
+        if d < 2.5:
+            self.samples.clear()
+            return False
+        if self.blocked_at is not None and (
+            d < self.blocked_at - 1.0 or d > self.blocked_at + 9
+        ):
+            self.hits = 0
+            self.blocked_at = None
+        if self.samples:
+            last, _ = self.samples[-1]
+            _, first = self.samples[0]
+            if (
+                not 0 < stamp - last <= 2.5
+                or abs(t.x - first.x) > 32
+                or abs(t.y - first.y) > 45
+                or abs(d - first.metres) > 0.22
+            ):
+                self.samples.clear()
+        self.samples.append((stamp, t))
+        self.samples = self.samples[-12:]
+        # 第一下之后已向前试过，且仍在原处时，缩短第二次出招前的复核。
+        retry = (
+            flat
+            and self.hits == 1
+            and self.blocked_at is not None
+            and abs(d - self.blocked_at) <= 0.22
+        )
+        # 高处目标、台阶和缺少路面读数的场景继续采用更长的确认窗口。
+        count, seconds = (3, 0.60) if flat else (4, 0.64)
+        if retry:
+            count, seconds = 2, 0.38
+        if (
+            self.hits >= 2
+            or len(self.samples) < count
+            or stamp - self.samples[0][0] < seconds
+        ):
+            return False
+        self.hits += 1
+        self.blocked_at = d
+        self.samples.clear()
+        return True
+
+
 class Detour:
     """侧移后用新的距离作基线。只比较沿原方向试走前后的两张画面。"""
 

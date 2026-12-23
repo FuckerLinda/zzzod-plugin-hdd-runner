@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
-from .schema import Action
+from .schema import Action, DRIVE_KEYS
 
 
 class Controls:
@@ -16,8 +16,12 @@ class Controls:
         self.lock = threading.RLock()
         self.epoch = 0
         self.forward: threading.Event | None = None
+        self.sprinting = False
         self.deadline = 0.0
         self.forward_end = 0.0
+        self.keys = self.last_keys = ""
+        self.held_since = 0.0
+        self.totals = dict.fromkeys(DRIVE_KEYS, 0.0)
 
     def ready(self):
         return (
@@ -44,17 +48,66 @@ class Controls:
                     self.held(release=True)
                     self.held = None
 
+    def _direction(self, key):
+        c = self.ctx.controller
+        return {"w": c.move_w, "s": c.move_s, "a": c.move_a, "d": c.move_d}[key]
+
+    def travel(self):
+        """记录截图时各次按键实际覆盖的时间，排除 OCR 超时后的空等。"""
+        with self.lock:
+            totals = self.totals.copy()
+            if self.keys:
+                totals[self.keys] += time.monotonic() - self.held_since
+            return tuple(round(v, 4) for v in totals.values())
+
+    def _change(self, keys):
+        now = time.monotonic()
+        if self.keys:
+            self.forward_end = now
+            self.last_keys = self.keys
+            self.totals[self.keys] += now - self.held_since
+        old, self.keys = self.keys, keys
+        self.held_since = now
+        try:
+            for key in old:
+                if key not in keys:
+                    self._direction(key)(release=True)
+            for key in keys:
+                if key not in old:
+                    self._direction(key)(press=True)
+        except Exception:
+            self.keys = ""
+            self.ctx.controller.btn_controller.reset()
+            raise
+
+    def _sprint(self, enabled: bool):
+        # 一条龙的闪避键默认 Shift。只在长跑开始时按一次，续按 W 不连发闪避。
+        if self.sprinting == enabled:
+            return
+        try:
+            if enabled:
+                self.ctx.controller.dodge(press=True)
+            else:
+                self.ctx.controller.dodge(release=True)
+            self.sprinting = enabled
+        except Exception:
+            self.sprinting = False
+            self.ctx.controller.btn_controller.reset()
+            raise
+
     def stop_forward(self):
         with self.lock:
             if self.forward is not None:
                 self.forward.set()
                 self.forward = None
-                self.forward_end = time.monotonic()
-                self.ctx.controller.move_w(release=True)
+                try:
+                    self._sprint(False)
+                finally:
+                    self._change("")
 
     def _watch_forward(self, token):
-        # 推理超时、窗口失焦也要松开 W。旧线程不得影响下一次按键或战斗脚本。
-        while not token.wait(0.025):
+        # 推理超时、窗口失焦也要松开方向键。旧线程不得影响下一次按键或战斗脚本。
+        while not token.wait(min(0.025, max(0, self.deadline - time.monotonic()))):
             with self.lock:
                 if self.forward is not token:
                     return
@@ -68,12 +121,12 @@ class Controls:
                     self.stop_forward()
                     return
 
-    def _forward(self, seconds):
+    def _forward(self, seconds, keys):
         self.deadline = time.monotonic() + min(1.4, seconds)
         if self.forward is None:
             self.forward = threading.Event()
             try:
-                self.ctx.controller.move_w(press=True)
+                self._change(keys)
                 threading.Thread(
                     target=self._watch_forward,
                     args=(self.forward,),
@@ -83,6 +136,10 @@ class Controls:
             except Exception:
                 self.stop_forward()
                 raise
+
+        elif self.keys != keys:
+            # D → WD → W 等转弯保留共用的键，避免原地刹车。
+            self._change(keys)
 
     def _hold(self, fn, seconds, epoch):
         try:
@@ -114,26 +171,42 @@ class Controls:
                 self.release()
                 if a.kind not in ("stop", "wait", "done", "fail"):
                     raise RuntimeError("战斗输入刚停止，已取消重叠指令")
-            forward = a.kind == "move" and a.key == "w"
-            if forward and (
+            going = a.kind == "move" and a.key in DRIVE_KEYS
+            previous = self.keys or self.last_keys
+            if going and (
                 a.continuous
-                or self.forward is not None
-                or (sampled is not None and self.forward_end >= sampled)
+                or (
+                    a.key == "w"
+                    and "w" in previous
+                    and (
+                        self.forward is not None
+                        or (sampled is not None and self.forward_end >= sampled)
+                    )
+                )
             ):
-                # 计算读图期间已走的时间。接近终点时不能再照旧截图多走一步。
+                # 只抵扣截图以后同向移动的时间。不能用上一段的横移抵扣下一段直行。
                 end = time.monotonic() if self.forward is not None else self.forward_end
-                elapsed = 0.0 if sampled is None else max(0.0, end - sampled)
+                elapsed = 0.0
+                if sampled is not None and (
+                    previous == a.key or (a.key == "w" and "w" in previous)
+                ):
+                    elapsed = max(0.0, end - sampled)
                 remain = a.value - elapsed
                 if remain <= 0.035:
                     self.stop_forward()
                     return
-                self._forward(remain)
-                if a.steer:
-                    try:
+                try:
+                    run = a.sprint and a.key == "w" and a.continuous
+                    if not run:
+                        self._sprint(False)
+                    self._forward(remain, a.key)
+                    if run:
+                        self._sprint(True)
+                    if a.steer:
                         c.turn_by_angle_diff(-a.steer)
-                    except Exception:
-                        self.stop_forward()
-                        raise
+                except Exception:
+                    self.stop_forward()
+                    raise
                 return
             self.stop_forward()
             if a.kind == "fight":
@@ -156,6 +229,8 @@ class Controls:
                     raise RuntimeError("点击位置超出游戏窗口")
             elif a.kind == "escape":
                 c.btn_press("esc", press_time=0.10)
+            elif a.kind == "space":
+                c.btn_press("space", press_time=0.10)
             elif a.kind == "drag":
                 c.drag_to(start=Point(*a.point), end=Point(*a.end), duration=0.4)
             elif a.kind == "turn":
@@ -163,6 +238,10 @@ class Controls:
                 c.turn_by_angle_diff(-a.value)
             elif a.kind == "attack":
                 c.normal_attack()
+            elif a.kind == "special":
+                c.special_attack()
+            elif a.kind == "ultimate":
+                c.ultimate()
             elif a.kind in ("wait", "done", "fail", "stop"):
                 return
             elif a.kind not in ("move", "use"):

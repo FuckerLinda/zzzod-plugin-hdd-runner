@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 from typing import Literal
 
 Point = tuple[int, int]
+DRIVE_KEYS = ("w", "a", "d", "wa", "wd", "sa", "sd")
 MODES = {
     "run": "从 HDD 自动执行一项委托",
     "resume": "接管已进入的战斗副本",
@@ -55,6 +56,8 @@ class Options:
     batch: int = 1
     other_chapters: bool = True
     search_seconds: int = 45
+    bypass_seconds: int = 60
+    show_map: bool = True
 
     @property
     def automatic(self) -> bool:
@@ -74,6 +77,7 @@ class Options:
             for x in (
                 opt.dialogue,
                 opt.diagnostics,
+                opt.show_map,
                 opt.other_chapters,
             )
         ):
@@ -84,6 +88,8 @@ class Options:
             raise ValueError("时限应在 60 至 1800 秒之间")
         if type(opt.search_seconds) is not int or not 15 <= opt.search_seconds <= 120:
             raise ValueError("单次搜索时限应在 15 至 120 秒之间")
+        if type(opt.bypass_seconds) is not int or not 30 <= opt.bypass_seconds <= 120:
+            raise ValueError("单次绕障时限应在 30 至 120 秒之间")
         if opt.mode == "run" and len(title_key(opt.mission)) < 2:
             raise ValueError("请在齿轮设置中填入委托完整名称")
         if not re.fullmatch(r"[^/\\:\x00]{1,100}", opt.script.strip()):
@@ -151,6 +157,23 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Passage:
+    """两侧通行代价、起步横移格数、近处障碍占比，斜栏指向和箱体候选。"""
+
+    left: float
+    right: float
+    left_slide: int
+    right_slide: int
+    left_risk: int
+    right_risk: int
+    rail: int
+    box: bool
+    opening: int = 0  # 身旁连续通道的优势，正为右、负为左，0 为看不清
+    closed: bool = False  # 脚下与前方之间有连续横挡
+    escape: int = 0  # -1 左，1 右，0 两侧也拥挤，先向后退出
+
+
+@dataclass(frozen=True)
 class Frame:
     hud: bool = False
     # 宿主的综合提示含模糊 OCR，只作诊断。进战必须另有证据。
@@ -175,15 +198,61 @@ class Frame:
     stamp: float | None = None
     short_bars: tuple[Point, ...] = ()
     indicators: tuple[Point, ...] = ()
+    loot: Point | None = None
+    talk_key: str = ""
+    exit_battle: Point | None = None
+    exit_confirm: Point | None = None
+    loading: bool = False
+    combat_entry: Point | None = None
+    alarm: str = ""
+    alarm_checked: bool = True
+    can_probe: bool = False
+    sampled: float | None = None  # 本次截屏时的运行秒数，不含后续 OCR 耗时。
+    approach: Point | None = None
+    points: int | None = None
+    score_hidden: bool = False
+    special_ready: bool = False
+    ultimate_ready: bool = False
+    road: tuple[int, int, int] | None = None  # 左前、正前、右前的路面覆盖评分
+    stairs: int | None = None  # 台阶候选中心的横坐标
+    view: tuple[int, ...] = ()  # 绕障时比较人物两侧的背景
+
+    passage: Passage | None = None
+    lanes: tuple[int, ...] = ()  # 路面向远处延伸的评分，左至右五个方向
+    drive: tuple[float, ...] = ()  # 截图时各组合键的累计实按秒数
+
+    machines: tuple[tuple[int, int, int], ...] = ()  # 红色装置中心和发光环宽度
+    beams: tuple[int, ...] = ()  # 仅供已锁定的机器短时跟随
+    wall_flow: tuple[float, ...] = ()  # 左右背景的水平光流中位数（四分之一图像）
+    canisters: tuple[tuple[int, int, int], ...] = ()  # 成组能量罐中心、环高
+    wall_motion: bool | None = None  # 固定镜头下两侧背景是否移动，None 表示证据不足
 
     @classmethod
     def unpack(cls, raw: dict):
         d = dict(raw)
+        if d.get("passage") is not None:
+            d["passage"] = Passage(**d["passage"])
         d["targets"] = tuple(Target(**m) for m in d.get("targets", ()))
-        for key in ("bars", "short_bars", "indicators"):
+        for key in ("bars", "short_bars", "indicators", "machines", "canisters"):
             d[key] = tuple(tuple(p) for p in d.get(key, ()))
-        for k in ("finish", "talk", "briefing", "reward"):
-            if d.get(k):
+        for k in (
+            "finish",
+            "talk",
+            "briefing",
+            "reward",
+            "loot",
+            "exit_battle",
+            "exit_confirm",
+            "combat_entry",
+            "approach",
+            "road",
+            "lanes",
+            "beams",
+            "view",
+            "drive",
+            "wall_flow",
+        ):
+            if d.get(k) is not None:
                 d[k] = tuple(d[k])
         return cls(**d)
 
@@ -199,7 +268,10 @@ class Action:
         "use",
         "transport",
         "escape",
+        "space",
         "attack",
+        "special",
+        "ultimate",
         "fight",
         "stop",
         "done",
@@ -213,6 +285,7 @@ class Action:
     wait: float = 0.12
     continuous: bool = False
     steer: float = 0.0
+    sprint: bool = False
 
 
 def click(note: str, pos: Point, wait: float = 0.65) -> Action:

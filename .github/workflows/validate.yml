@@ -1,16 +1,16 @@
-name: Validate Plugin
+name: Validate source
 
 on:
   push:
-    branches:
-      - "**"
   pull_request:
 
-permissions:
-  contents: read
-
 jobs:
-  validate:
-    # 模板仓库本身只是示例，不需要校验
-    if: github.repository != 'OneDragon-Anyone/plugin-template'
-    uses: OneDragon-Anyone/plugin-tools/.github/workflows/reusable-validate.yml@v1
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python sources
+        run: python -m compileall -q hdd_runner
